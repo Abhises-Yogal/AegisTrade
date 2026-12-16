@@ -1,0 +1,8 @@
+title = "paper-trading gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Placeholder files that contain no real secrets"
+paths = ['''\.env\.example$''']
