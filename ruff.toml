@@ -1,8 +1,10 @@
 line-length = 100
 target-version = "py312"
+src = ["backend"]   # so `app` is recognised as first-party code when ruff runs from the repo root
 
 [lint]
 select = ["E", "F", "I", "B", "UP", "S"]   # S = flake8-bandit security rules
+ignore = ["B008"]   # FastAPI's Depends(...) in argument defaults is the standard pattern
 
 [lint.per-file-ignores]
-"**/tests/**" = ["S101"]   # asserts are fine in tests
+"**/tests/**" = ["S101", "S105", "S106"]   # asserts and dummy passwords are fine in tests

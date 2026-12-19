@@ -1,6 +1,18 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request, Response
 
-app = FastAPI(title="Secure Paper Trading API")
+from .db import Base, engine
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Development convenience only. Replaced by Alembic migrations in Week 3.
+    Base.metadata.create_all(engine)
+    yield
+
+
+app = FastAPI(title="Secure Paper Trading API", lifespan=lifespan)
 
 
 @app.middleware("http")
