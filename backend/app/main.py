@@ -1,8 +1,12 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 
 from .db import Base, engine
+from .routers import auth
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
 
 @asynccontextmanager
@@ -24,6 +28,9 @@ async def security_headers(request: Request, call_next) -> Response:
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+app.include_router(auth.router)
 
 
 @app.get("/health")
