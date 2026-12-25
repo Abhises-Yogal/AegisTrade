@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -7,7 +8,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str
-    jwt_secret: str
+    jwt_secret: str = Field(min_length=32)  # refuse weak signing keys at start-up
     pii_key: str  # base64, 32 bytes -> AES-256-GCM key for PII encryption
     hmac_key: str  # base64, 32 bytes -> key for the email lookup hash
 

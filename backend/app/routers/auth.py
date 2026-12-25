@@ -8,12 +8,14 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
-from ..deps import client_ip
+from ..deps import client_ip, get_current_user
 from ..models import User
-from ..schemas import LoginIn, RegisterIn
+from ..schemas import LoginIn, RegisterIn, TokenOut
 from ..security import (
     DUMMY_HASH,
     as_utc,
+    create_access_token,
+    decrypt_pii,
     email_lookup_hash,
     encrypt_pii,
     hash_password,
@@ -53,7 +55,7 @@ def register(body: RegisterIn, request: Request, db: Session = Depends(get_db)):
     return message
 
 
-@router.post("/login")
+@router.post("/login", response_model=TokenOut)
 def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     ip = client_ip(request)
     user = db.scalar(select(User).where(User.email_hash == email_lookup_hash(body.email)))
@@ -94,5 +96,12 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     db.commit()
     log.info("login_success", extra={"event": "login_success", "user_id": str(user.id), "ip": ip})
 
-    # TEMPORARY: tokens are added in Week 3 (JWT access token + rotating refresh token).
-    return {"status": "authenticated", "user_id": str(user.id)}
+    return TokenOut(
+        access_token=create_access_token(str(user.id), user.role),
+        expires_in=settings.access_ttl_min * 60,
+    )
+
+
+@router.get("/me")
+def me(user: User = Depends(get_current_user)):
+    return {"id": str(user.id), "email": decrypt_pii(user.email_encrypted), "role": user.role}
