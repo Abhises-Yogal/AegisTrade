@@ -6,6 +6,7 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///./test_tmp.db")
 os.environ.setdefault("JWT_SECRET", "test-secret-test-secret-test-secret-123456")
 os.environ.setdefault("PII_KEY", base64.b64encode(b"k" * 32).decode())
 os.environ.setdefault("HMAC_KEY", base64.b64encode(b"h" * 32).decode())
+os.environ.setdefault("AUDIT_HMAC_KEY", base64.b64encode(b"a" * 32).decode())
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
