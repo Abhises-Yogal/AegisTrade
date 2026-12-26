@@ -120,3 +120,10 @@ def new_refresh_token() -> str:
 
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+# -------------------------------------------------------------- audit signing
+def sign_audit_hash(entry_hash: str) -> str:
+    """HMAC-SHA256 of an audit entry hash. The key lives outside the database, so someone who
+    can edit rows still cannot forge a valid signature."""
+    return hmac.new(_key(settings.audit_hmac_key), entry_hash.encode(), hashlib.sha256).hexdigest()
