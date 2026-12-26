@@ -1,14 +1,26 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Uuid
-from sqlalchemy.dialects.postgresql import INET
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    Uuid,
+)
+from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
 
 # INET on PostgreSQL; plain text on SQLite so the fast unit tests keep working.
 IPAddress = INET().with_variant(String(45), "sqlite")
+JSONDocument = JSONB().with_variant(JSON(), "sqlite")
+BigIntPK = BigInteger().with_variant(Integer, "sqlite")  # SQLite only auto-increments INTEGER keys
 
 
 class User(Base):
@@ -40,3 +52,37 @@ class UserSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AuditLog(Base):
+    """Append-only, hash-chained security log (see app/audit.py for the recipe)."""
+
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    prev_hash: Mapped[str] = mapped_column(String(64), unique=True)  # unique => no forked chain
+    entry_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    entry_hmac: Mapped[str] = mapped_column(String(64))
+    event_type: Mapped[str] = mapped_column(String(64), index=True)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)  # deliberately no FK
+    actor_role: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    ip: Mapped[str | None] = mapped_column(IPAddress, nullable=True)
+    event_metadata: Mapped[dict] = mapped_column("metadata", JSONDocument, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AuditChainCheck(Base):
+    """Result of each integrity run. Also anchors the chain head to detect truncation."""
+
+    __tablename__ = "audit_chain_checks"
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    checked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+    rows_checked: Mapped[int] = mapped_column(BigInteger)
+    head_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    head_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ok: Mapped[bool] = mapped_column(Boolean)
+    first_bad_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -7,3 +7,4 @@ import secrets
 print(f"JWT_SECRET={secrets.token_urlsafe(64)}")
 print(f"PII_KEY={base64.b64encode(os.urandom(32)).decode()}")
 print(f"HMAC_KEY={base64.b64encode(os.urandom(32)).decode()}")
+print(f"AUDIT_HMAC_KEY={base64.b64encode(os.urandom(32)).decode()}")
