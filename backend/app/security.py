@@ -82,13 +82,15 @@ def decrypt_pii(token: str) -> str:
 
 
 # ------------------------------------------------------------- access tokens
-def create_access_token(user_id: str, role: str) -> str:
+def create_access_token(user_id: str, role: str, family_id: str) -> str:
     """Short-lived (default 15 min) signed JWT. The role claim is informational only:
-    authorisation always re-reads the role from the database."""
+    authorisation always re-reads the role from the database. `sid` ties the token to a login
+    session (refresh-token family) so logging out or token theft detection kills it at once."""
     now = utcnow()
     payload = {
         "sub": user_id,
         "role": role,
+        "sid": family_id,
         "iss": settings.jwt_issuer,
         "aud": settings.jwt_audience,
         "iat": now,
@@ -106,5 +108,15 @@ def decode_access_token(token: str) -> dict:
         algorithms=[JWT_ALGORITHM],
         audience=settings.jwt_audience,
         issuer=settings.jwt_issuer,
-        options={"require": ["exp", "iat", "sub", "aud", "iss"]},
+        options={"require": ["exp", "iat", "sub", "aud", "iss", "sid"]},
     )
+
+
+# ------------------------------------------------------------ refresh tokens
+def new_refresh_token() -> str:
+    """Opaque 384-bit random token. Only its SHA-256 hash is ever stored."""
+    return secrets.token_urlsafe(48)
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()

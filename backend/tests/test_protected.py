@@ -51,7 +51,9 @@ def test_me_returns_decrypted_profile(client):
 
 
 def test_token_for_a_deleted_user_is_rejected(client):
-    ghost = create_access_token("22222222-2222-2222-2222-222222222222", "user")
+    ghost = create_access_token(
+        "22222222-2222-2222-2222-222222222222", "user", "33333333-3333-3333-3333-333333333333"
+    )
     assert client.get("/auth/me", headers=bearer(ghost)).status_code == 401
 
 

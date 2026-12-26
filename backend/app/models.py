@@ -2,9 +2,13 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Uuid
+from sqlalchemy.dialects.postgresql import INET
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
+
+# INET on PostgreSQL; plain text on SQLite so the fast unit tests keep working.
+IPAddress = INET().with_variant(String(45), "sqlite")
 
 
 class User(Base):
@@ -31,7 +35,7 @@ class UserSession(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
     family_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)  # SHA-256
-    ip: Mapped[str] = mapped_column(String(45))
+    ip: Mapped[str] = mapped_column(IPAddress)
     user_agent: Mapped[str] = mapped_column(String(256), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

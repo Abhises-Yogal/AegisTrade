@@ -13,6 +13,22 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.db import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 
+TEST_CLIENT_IP = "203.0.113.9"  # documentation address range (RFC 5737)
+
+
+class FixedClientIP:
+    """ASGI wrapper that gives every request a realistic peer address (TestClient sends
+    the non-IP string "testclient", which cannot be stored in an INET column)."""
+
+    def __init__(self, wrapped, host: str):
+        self.wrapped = wrapped
+        self.host = host
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            scope = {**scope, "client": (self.host, 50000)}
+        await self.wrapped(scope, receive, send)
+
 
 @pytest.fixture
 def _tables():
@@ -31,5 +47,5 @@ def db(_tables):
 
 @pytest.fixture
 def client(_tables):
-    with TestClient(app) as test_client:
+    with TestClient(FixedClientIP(app, TEST_CLIENT_IP)) as test_client:
         yield test_client

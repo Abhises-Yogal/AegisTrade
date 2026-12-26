@@ -9,12 +9,16 @@ from app.security import create_access_token, decode_access_token, utcnow
 USER_ID = "11111111-1111-1111-1111-111111111111"
 
 
+FAMILY_ID = "44444444-4444-4444-4444-444444444444"
+
+
 def forge(**overrides):
     """Build a token with the right key, then break one property."""
     now = utcnow()
     claims = {
         "sub": USER_ID,
         "role": "user",
+        "sid": FAMILY_ID,
         "iss": settings.jwt_issuer,
         "aud": settings.jwt_audience,
         "iat": now,
@@ -25,9 +29,10 @@ def forge(**overrides):
 
 
 def test_roundtrip_carries_expected_claims():
-    claims = decode_access_token(create_access_token(USER_ID, "user"))
+    claims = decode_access_token(create_access_token(USER_ID, "user", FAMILY_ID))
     assert claims["sub"] == USER_ID
     assert claims["role"] == "user"
+    assert claims["sid"] == FAMILY_ID
     assert claims["iss"] == settings.jwt_issuer
     assert claims["aud"] == settings.jwt_audience
     assert claims["exp"] - claims["iat"] == settings.access_ttl_min * 60
@@ -35,8 +40,8 @@ def test_roundtrip_carries_expected_claims():
 
 
 def test_each_token_has_a_unique_jti():
-    first = decode_access_token(create_access_token(USER_ID, "user"))
-    second = decode_access_token(create_access_token(USER_ID, "user"))
+    first = decode_access_token(create_access_token(USER_ID, "user", FAMILY_ID))
+    second = decode_access_token(create_access_token(USER_ID, "user", FAMILY_ID))
     assert first["jti"] != second["jti"]
 
 
@@ -68,6 +73,7 @@ def _without(claim: str) -> str:
     now = utcnow()
     claims = {
         "sub": USER_ID,
+        "sid": FAMILY_ID,
         "iss": settings.jwt_issuer,
         "aud": settings.jwt_audience,
         "iat": now,
@@ -81,6 +87,7 @@ def test_alg_none_token_is_rejected():
     now = utcnow()
     claims = {
         "sub": USER_ID,
+        "sid": FAMILY_ID,
         "iss": settings.jwt_issuer,
         "aud": settings.jwt_audience,
         "iat": now,
@@ -95,6 +102,7 @@ def test_other_hmac_algorithm_is_rejected():
     now = utcnow()
     claims = {
         "sub": USER_ID,
+        "sid": FAMILY_ID,
         "iss": settings.jwt_issuer,
         "aud": settings.jwt_audience,
         "iat": now,
