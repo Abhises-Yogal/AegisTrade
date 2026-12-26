@@ -24,7 +24,7 @@ def test_register_then_login_happy_path(client):
     assert register(client).status_code == 201
     response = login(client)
     assert response.status_code == 200
-    assert response.json()["status"] == "authenticated"
+    assert response.json()["access_token"]
 
 
 def test_duplicate_registration_is_indistinguishable_from_success(client):
