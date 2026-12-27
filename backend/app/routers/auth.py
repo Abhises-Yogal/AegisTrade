@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .. import audit
 from ..config import settings
 from ..db import get_db
 from ..deps import client_ip, get_current_user
@@ -27,11 +28,29 @@ from ..security import (
     verify_password,
 )
 
-# Security events go to a dedicated logger (shipped to ELK in Week 13).
-# Never log passwords, tokens or email addresses.
+# Operational log (shipped to ELK in Week 13). The tamper-evident record is the audit chain.
+# Never log or audit passwords, tokens or email addresses.
 log = logging.getLogger("aegis.auth")
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+_WARNING_EVENTS = {"login_failed", "login_blocked", "account_locked", "refresh_token_reuse"}
+
+
+def _record(db: Session, event: str, *, user: User | None = None, ip: str, **metadata) -> None:
+    """Write an audit-chain entry (committed with the caller's transaction) and a log line."""
+    audit.log_event(
+        db,
+        event,
+        actor_id=user.id if user else None,
+        actor_role=user.role if user else None,
+        ip=ip,
+        metadata=metadata,
+    )
+    extra = {"event": event, "ip": ip, **metadata}
+    if user:
+        extra["user_id"] = str(user.id)
+    log.log(logging.WARNING if event in _WARNING_EVENTS else logging.INFO, event, extra=extra)
 
 
 def _invalid_credentials() -> HTTPException:
@@ -76,6 +95,7 @@ def _issue_tokens(db: Session, user: User, family_id: uuid.UUID, request: Reques
 
 @router.post("/register", status_code=201)
 def register(body: RegisterIn, request: Request, db: Session = Depends(get_db)):
+    ip = client_ip(request)
     message = {"detail": "If the email is valid, the account has been created."}
     user = User(
         email_hash=email_lookup_hash(body.email),
@@ -84,12 +104,14 @@ def register(body: RegisterIn, request: Request, db: Session = Depends(get_db)):
     )
     db.add(user)
     try:
-        db.commit()
+        db.flush()
     except IntegrityError:
         db.rollback()
-        log.info("register_duplicate", extra={"event": "register_duplicate"})
+        _record(db, "register_duplicate", ip=ip)
+        db.commit()
         return message  # identical to the success response: no account enumeration
-    log.info("user_registered", extra={"event": "user_registered", "user_id": str(user.id)})
+    _record(db, "user_registered", user=user, ip=ip)
+    db.commit()
     return message
 
 
@@ -100,40 +122,34 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
 
     if user is None:
         verify_password(DUMMY_HASH, body.password)  # equalise timing with the real path
-        log.warning("login_failed", extra={"event": "login_failed", "reason": "unknown", "ip": ip})
+        _record(db, "login_failed", ip=ip, reason="unknown_account")
+        db.commit()
         raise _invalid_credentials()
 
     now = utcnow()
     locked = user.locked_until is not None and as_utc(user.locked_until) > now
     if user.status != "active" or locked:
-        log.warning(
-            "login_blocked",
-            extra={"event": "login_blocked", "user_id": str(user.id), "ip": ip},
-        )
+        _record(db, "login_blocked", user=user, ip=ip)
+        db.commit()
         raise _invalid_credentials()  # same response: do not reveal that the account is locked
 
     if not verify_password(user.password_hash, body.password):
         user.failed_attempts += 1
+        _record(db, "login_failed", user=user, ip=ip, attempts=user.failed_attempts)
         if user.failed_attempts >= settings.max_failed_attempts:
             user.locked_until = now + timedelta(minutes=settings.lockout_minutes)
-            log.warning(
-                "account_locked",
-                extra={"event": "account_locked", "user_id": str(user.id), "ip": ip},
-            )
+            _record(db, "account_locked", user=user, ip=ip)
         db.commit()
-        log.warning(
-            "login_failed",
-            extra={"event": "login_failed", "user_id": str(user.id), "ip": ip},
-        )
         raise _invalid_credentials()
 
     user.failed_attempts = 0
     user.locked_until = None
     if needs_rehash(user.password_hash):
         user.password_hash = hash_password(body.password)  # upgrade old hashes transparently
-    tokens = _issue_tokens(db, user, uuid.uuid4(), request)  # new login = new token family
+    family_id = uuid.uuid4()  # new login = new token family
+    tokens = _issue_tokens(db, user, family_id, request)
+    _record(db, "login_success", user=user, ip=ip, family_id=str(family_id))
     db.commit()
-    log.info("login_success", extra={"event": "login_success", "user_id": str(user.id), "ip": ip})
     return tokens
 
 
@@ -150,16 +166,9 @@ def refresh(body: RefreshIn, request: Request, db: Session = Depends(get_db)):
     if session.revoked_at is not None:
         # An already-used token came back: assume it was stolen and kill the whole login.
         _revoke_family(db, session.family_id)
+        owner = db.get(User, session.user_id)
+        _record(db, "refresh_token_reuse", user=owner, ip=ip, family_id=str(session.family_id))
         db.commit()
-        log.warning(
-            "refresh_token_reuse",
-            extra={
-                "event": "refresh_token_reuse",
-                "user_id": str(session.user_id),
-                "family_id": str(session.family_id),
-                "ip": ip,
-            },
-        )
         raise _invalid_refresh_token()
 
     if as_utc(session.expires_at) <= utcnow():
@@ -171,8 +180,8 @@ def refresh(body: RefreshIn, request: Request, db: Session = Depends(get_db)):
 
     session.revoked_at = utcnow()  # the presented token is now spent
     tokens = _issue_tokens(db, user, session.family_id, request)
+    _record(db, "token_refreshed", user=user, ip=ip, family_id=str(session.family_id))
     db.commit()
-    log.info("token_refreshed", extra={"event": "token_refreshed", "user_id": str(user.id)})
     return tokens
 
 
@@ -184,8 +193,9 @@ def logout(body: RefreshIn, request: Request, db: Session = Depends(get_db)):
     )
     if session is not None:
         _revoke_family(db, session.family_id)
+        owner = db.get(User, session.user_id)
+        _record(db, "logout", user=owner, ip=client_ip(request), family_id=str(session.family_id))
         db.commit()
-        log.info("logout", extra={"event": "logout", "user_id": str(session.user_id)})
     return Response(status_code=204)
 
 
