@@ -7,7 +7,9 @@ PASSWORD = "correct-horse-battery-staple"
 
 
 def login(client, email="alice@example.com"):
-    client.post("/auth/register", json={"email": email, "password": PASSWORD})
+    client.post(
+        "/auth/register", json={"full_name": "Alice Example", "email": email, "password": PASSWORD}
+    )
     response = client.post("/auth/login", json={"email": email, "password": PASSWORD})
     assert response.status_code == 200
     return response.json()

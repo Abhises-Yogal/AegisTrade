@@ -8,7 +8,9 @@ WRONG = "definitely-not-the-password"
 
 
 def register(client, email="alice@example.com", password=PASSWORD):
-    return client.post("/auth/register", json={"email": email, "password": password})
+    return client.post(
+        "/auth/register", json={"full_name": "Alice Example", "email": email, "password": password}
+    )
 
 
 def login(client, email="alice@example.com", password=PASSWORD):
