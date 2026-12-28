@@ -11,6 +11,8 @@ from sqlalchemy import (
     String,
     Text,
     Uuid,
+    false,
+    func,
 )
 from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -36,6 +38,19 @@ class User(Base):
     status: Mapped[str] = mapped_column(String(16), default="active")  # active | disabled
     failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    full_name_encrypted: Mapped[str | None] = mapped_column(String, nullable=True)  # AES-256-GCM
+    phone_encrypted: Mapped[str | None] = mapped_column(String, nullable=True)  # AES-256-GCM
+    password_changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    mfa_enrolled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    mfa_last_counter: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
 
 class UserSession(Base):
@@ -52,6 +67,8 @@ class UserSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # rotated | logout | reuse_detected | admin_terminated | defense_engine | password_change
+    revoke_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class AuditLog(Base):

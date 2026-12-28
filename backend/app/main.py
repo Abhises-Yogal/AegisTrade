@@ -1,22 +1,13 @@
 import logging
-from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 
-from .db import Base, engine
 from .routers import auth
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Development convenience only. Replaced by Alembic migrations in Week 3.
-    Base.metadata.create_all(engine)
-    yield
-
-
-app = FastAPI(title="Secure Paper Trading API", lifespan=lifespan)
+# The database schema is created and changed by Alembic: run `alembic upgrade head`.
+app = FastAPI(title="Secure Paper Trading API")
 
 
 @app.middleware("http")

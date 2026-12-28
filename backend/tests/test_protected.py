@@ -11,7 +11,9 @@ PASSWORD = "correct-horse-battery-staple"
 
 
 def sign_up(client, email="alice@example.com"):
-    client.post("/auth/register", json={"email": email, "password": PASSWORD})
+    client.post(
+        "/auth/register", json={"full_name": "Alice Example", "email": email, "password": PASSWORD}
+    )
     response = client.post("/auth/login", json={"email": email, "password": PASSWORD})
     return response.json()["access_token"]
 
@@ -22,7 +24,10 @@ def bearer(token):
 
 # ------------------------------------------------------------ login response
 def test_login_returns_a_bearer_access_token(client):
-    client.post("/auth/register", json={"email": "alice@example.com", "password": PASSWORD})
+    client.post(
+        "/auth/register",
+        json={"full_name": "Alice Example", "email": "alice@example.com", "password": PASSWORD},
+    )
     body = client.post(
         "/auth/login", json={"email": "alice@example.com", "password": PASSWORD}
     ).json()

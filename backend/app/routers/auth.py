@@ -62,13 +62,14 @@ def _invalid_refresh_token() -> HTTPException:
     return HTTPException(status_code=401, detail="Invalid refresh token")
 
 
-def _revoke_family(db: Session, family_id: uuid.UUID) -> None:
+def _revoke_family(db: Session, family_id: uuid.UUID, reason: str) -> None:
     now = utcnow()
     live = select(UserSession).where(
         UserSession.family_id == family_id, UserSession.revoked_at.is_(None)
     )
     for session in db.scalars(live):
         session.revoked_at = now
+        session.revoke_reason = reason
 
 
 def _issue_tokens(db: Session, user: User, family_id: uuid.UUID, request: Request) -> TokenOut:
@@ -100,6 +101,7 @@ def register(body: RegisterIn, request: Request, db: Session = Depends(get_db)):
     user = User(
         email_hash=email_lookup_hash(body.email),
         email_encrypted=encrypt_pii(body.email),
+        full_name_encrypted=encrypt_pii(body.full_name),
         password_hash=hash_password(body.password),  # hashed before the insert on every path
     )
     db.add(user)
@@ -144,6 +146,7 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
 
     user.failed_attempts = 0
     user.locked_until = None
+    user.last_login_at = now
     if needs_rehash(user.password_hash):
         user.password_hash = hash_password(body.password)  # upgrade old hashes transparently
     family_id = uuid.uuid4()  # new login = new token family
@@ -165,7 +168,7 @@ def refresh(body: RefreshIn, request: Request, db: Session = Depends(get_db)):
 
     if session.revoked_at is not None:
         # An already-used token came back: assume it was stolen and kill the whole login.
-        _revoke_family(db, session.family_id)
+        _revoke_family(db, session.family_id, "reuse_detected")
         owner = db.get(User, session.user_id)
         _record(db, "refresh_token_reuse", user=owner, ip=ip, family_id=str(session.family_id))
         db.commit()
@@ -179,6 +182,7 @@ def refresh(body: RefreshIn, request: Request, db: Session = Depends(get_db)):
         raise _invalid_refresh_token()
 
     session.revoked_at = utcnow()  # the presented token is now spent
+    session.revoke_reason = "rotated"
     tokens = _issue_tokens(db, user, session.family_id, request)
     _record(db, "token_refreshed", user=user, ip=ip, family_id=str(session.family_id))
     db.commit()
@@ -192,7 +196,7 @@ def logout(body: RefreshIn, request: Request, db: Session = Depends(get_db)):
         select(UserSession).where(UserSession.token_hash == hash_token(body.refresh_token))
     )
     if session is not None:
-        _revoke_family(db, session.family_id)
+        _revoke_family(db, session.family_id, "logout")
         owner = db.get(User, session.user_id)
         _record(db, "logout", user=owner, ip=client_ip(request), family_id=str(session.family_id))
         db.commit()
@@ -201,4 +205,10 @@ def logout(body: RefreshIn, request: Request, db: Session = Depends(get_db)):
 
 @router.get("/me")
 def me(user: User = Depends(get_current_user)):
-    return {"id": str(user.id), "email": decrypt_pii(user.email_encrypted), "role": user.role}
+    full_name = decrypt_pii(user.full_name_encrypted) if user.full_name_encrypted else None
+    return {
+        "id": str(user.id),
+        "email": decrypt_pii(user.email_encrypted),
+        "full_name": full_name,
+        "role": user.role,
+    }

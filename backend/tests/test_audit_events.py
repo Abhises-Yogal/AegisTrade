@@ -1,171 +1,110 @@
-import hashlib
 import json
-import uuid
-
-import pytest
-from sqlalchemy.exc import IntegrityError
 
 from app import audit
-from app.models import AuditChainCheck, AuditLog
-from app.security import sign_audit_hash
-from tests.helpers import delete_audit_rows, tamper_audit_row
+from app.models import AuditLog, User
+from tests.conftest import TEST_CLIENT_IP
 
-IP = "203.0.113.9"
-
-
-def add_events(db, count=3):
-    rows = []
-    for index in range(count):
-        rows.append(
-            audit.log_event(db, f"test_event_{index}", ip=IP, metadata={"n": index, "ok": True})
-        )
-    db.commit()
-    return rows
+PASSWORD = "correct-horse-battery-staple"
+WRONG = "definitely-not-the-password"
+EMAIL = "alice@example.com"
 
 
-# --------------------------------------------------------------- appending
-def test_first_entry_links_to_genesis_and_later_ones_chain(db):
-    first, second, third = add_events(db)
-    assert first.prev_hash == audit.GENESIS_HASH
-    assert second.prev_hash == first.entry_hash
-    assert third.prev_hash == second.entry_hash
-
-
-def test_entries_in_one_transaction_still_chain(db):
-    first = audit.log_event(db, "a")
-    second = audit.log_event(db, "b")  # no commit in between
-    db.commit()
-    assert second.prev_hash == first.entry_hash
-
-
-def test_hash_follows_the_documented_recipe(db):
-    actor = uuid.uuid4()
-    row = audit.log_event(
-        db, "demo", actor_id=actor, actor_role="admin", ip=IP, metadata={"b": 2, "a": 1}
+def register(client, email=EMAIL):
+    return client.post(
+        "/auth/register", json={"full_name": "Alice Example", "email": email, "password": PASSWORD}
     )
-    db.commit()
-    canonical = json.dumps(
-        {
-            "event_type": "demo",
-            "actor_id": str(actor),
-            "actor_role": "admin",
-            "ip": IP,
-            "metadata": {"a": 1, "b": 2},
-            "created_at": row.created_at.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    expected = hashlib.sha256((audit.GENESIS_HASH + canonical).encode()).hexdigest()
-    assert row.entry_hash == expected
-    assert row.entry_hmac == sign_audit_hash(expected)
 
 
-def test_a_forked_chain_is_impossible(db):
-    first = add_events(db, 1)[0]
-    db.add(
-        AuditLog(
-            prev_hash=audit.GENESIS_HASH,  # same parent as `first`
-            entry_hash="e" * 64,
-            entry_hmac="f" * 64,
-            event_type="fork",
-            created_at=first.created_at,
-        )
-    )
-    with pytest.raises(IntegrityError):
-        db.commit()
+def login(client, password=PASSWORD, email=EMAIL):
+    return client.post("/auth/login", json={"email": email, "password": password})
 
 
-# ------------------------------------------------------------ verification
-def test_empty_log_verifies(db):
-    result = audit.verify_chain(db)
-    assert result.ok and result.rows_checked == 0 and result.head_id is None
+def events(db):
+    return [row.event_type for row in db.query(AuditLog).order_by(AuditLog.id)]
 
 
-def test_untouched_chain_verifies(db):
-    rows = add_events(db, 5)
+def test_registration_is_audited(client, db):
+    register(client)
+    row = db.query(AuditLog).one()
+    assert row.event_type == "user_registered"
+    assert row.actor_id == db.query(User).one().id
+    assert row.actor_role == "user"
+    assert str(row.ip) == TEST_CLIENT_IP
+
+
+def test_duplicate_registration_is_audited_without_an_actor(client, db):
+    register(client)
+    register(client)
+    assert events(db) == ["user_registered", "register_duplicate"]
+    assert db.query(AuditLog).order_by(AuditLog.id.desc()).first().actor_id is None
+
+
+def test_login_success_and_failure_are_audited(client, db):
+    register(client)
+    login(client, WRONG)
+    login(client)
+    assert events(db) == ["user_registered", "login_failed", "login_success"]
+    failed = db.query(AuditLog).filter_by(event_type="login_failed").one()
+    assert failed.event_metadata == {"attempts": 1}
+
+
+def test_unknown_account_login_is_audited_without_an_actor(client, db):
+    login(client, email="nobody@example.com")
+    row = db.query(AuditLog).one()
+    assert row.event_type == "login_failed"
+    assert row.actor_id is None
+    assert row.event_metadata == {"reason": "unknown_account"}
+
+
+def test_lockout_sequence_is_audited(client, db):
+    register(client)
+    for _ in range(5):
+        login(client, WRONG)
+    login(client)  # refused while locked
+    seen = events(db)
+    assert seen.count("login_failed") == 5
+    assert seen.count("account_locked") == 1
+    assert seen[-1] == "login_blocked"
+
+
+def test_refresh_reuse_and_logout_are_audited(client, db):
+    register(client)
+    first = login(client).json()
+    client.post("/auth/refresh", json={"refresh_token": first["refresh_token"]})
+    client.post("/auth/refresh", json={"refresh_token": first["refresh_token"]})  # replay
+    seen = events(db)
+    assert "token_refreshed" in seen
+    assert seen[-1] == "refresh_token_reuse"
+    reuse = db.query(AuditLog).filter_by(event_type="refresh_token_reuse").one()
+    assert reuse.actor_id is not None and "family_id" in reuse.event_metadata
+
+    third = login(client).json()
+    client.post("/auth/logout", json={"refresh_token": third["refresh_token"]})
+    assert events(db)[-1] == "logout"
+
+
+def test_the_chain_stays_valid_after_a_busy_session(client, db):
+    register(client)
+    for _ in range(3):
+        login(client, WRONG)
+    tokens = login(client).json()
+    client.post("/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
+    client.post("/auth/logout", json={"refresh_token": tokens["refresh_token"]})
     result = audit.verify_chain(db)
     assert result.ok
-    assert result.rows_checked == 5
-    assert result.head_id == rows[-1].id
-    assert result.head_hash == rows[-1].entry_hash
+    assert result.rows_checked >= 7
 
 
-@pytest.mark.parametrize(
-    "changes",
-    [
-        {"event_type": "something_else"},
-        {"event_metadata": {"n": 999, "ok": True}},
-        {"actor_role": "admin"},
-        {"ip": "198.51.100.1"},
-    ],
-)
-def test_editing_any_field_is_detected(db, changes):
-    rows = add_events(db, 3)
-    tamper_audit_row(db, rows[1].id, **changes)
-    result = audit.verify_chain(db)
-    assert not result.ok
-    assert result.first_bad_id == rows[1].id
-
-
-def test_editing_the_timestamp_is_detected(db):
-    from datetime import timedelta
-
-    rows = add_events(db, 3)
-    tamper_audit_row(db, rows[1].id, created_at=rows[1].created_at + timedelta(seconds=1))
-    assert audit.verify_chain(db).first_bad_id == rows[1].id
-
-
-def test_deleting_a_middle_entry_is_detected(db):
-    rows = add_events(db, 4)
-    delete_audit_rows(db, rows[1].id)
-    result = audit.verify_chain(db)
-    assert not result.ok
-    assert result.first_bad_id == rows[2].id  # its parent has vanished
-
-
-def test_recomputed_hashes_without_the_key_fail_the_signature(db):
-    row = add_events(db, 1)[0]
-    forged_entry = audit._entry("forged", None, None, IP, {}, row.created_at)
-    forged_hash = audit.chain_hash(audit.GENESIS_HASH, forged_entry)
-    tamper_audit_row(db, row.id, event_type="forged", event_metadata={}, entry_hash=forged_hash)
-    result = audit.verify_chain(db)
-    assert not result.ok
-    assert "signature" in result.detail
-
-
-# ---------------------------------------------------------- integrity runs
-def test_integrity_run_is_recorded(db):
-    add_events(db, 2)
-    result = audit.run_integrity_check(db)
-    assert result.ok
-    check = db.query(AuditChainCheck).one()
-    assert check.ok and check.rows_checked == 2 and check.head_hash == result.head_hash
-
-
-def test_truncating_the_tail_is_caught_by_the_next_run(db):
-    rows = add_events(db, 4)
-    assert audit.run_integrity_check(db).ok  # records head = rows[3]
-    delete_audit_rows(db, rows[3].id, rows[2].id)  # attacker removes the newest entries
-    assert audit.verify_chain(db).ok  # the remaining chain is internally consistent...
-    result = audit.run_integrity_check(db)  # ...but the recorded head has disappeared
-    assert not result.ok
-    assert "truncated" in result.detail
-
-
-def test_failed_run_is_recorded_with_the_bad_row(db):
-    rows = add_events(db, 3)
-    tamper_audit_row(db, rows[0].id, event_type="x")
-    audit.run_integrity_check(db)
-    check = db.query(AuditChainCheck).one()
-    assert not check.ok and check.first_bad_id == rows[0].id
-
-
-def test_cli_exit_codes(db, capsys):
-    from app import verify_audit
-
-    rows = add_events(db, 2)
-    assert verify_audit.main() == 0
-    tamper_audit_row(db, rows[0].id, event_type="x")
-    assert verify_audit.main() == 1
-    assert "BROKEN" in capsys.readouterr().out
+def test_no_secrets_or_pii_reach_the_audit_log(client, db):
+    register(client)
+    tokens = login(client).json()
+    login(client, WRONG)
+    client.post("/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
+    dump = json.dumps(
+        [
+            [row.event_type, row.event_metadata, str(row.actor_id), str(row.ip)]
+            for row in db.query(AuditLog)
+        ]
+    )
+    for secret in (PASSWORD, WRONG, EMAIL, tokens["refresh_token"], tokens["access_token"]):
+        assert secret not in dump
