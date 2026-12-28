@@ -34,7 +34,7 @@ def test_refresh_token_is_stored_only_as_a_hash(client, db):
     row = db.query(UserSession).one()
     assert row.token_hash == hash_token(tokens["refresh_token"])
     assert tokens["refresh_token"] not in row.token_hash
-    assert row.ip == "203.0.113.9"
+    assert str(row.ip) == "203.0.113.9"
 
 
 def test_refresh_rotates_the_token_within_one_family(client, db):
@@ -80,6 +80,7 @@ def test_unknown_refresh_token_is_rejected(client):
 def test_expired_refresh_token_is_rejected(client, db):
     tokens = login(client)
     row = db.query(UserSession).one()
+    row.created_at = utcnow() - timedelta(days=8)  # the database requires expires_at > created_at
     row.expires_at = utcnow() - timedelta(seconds=1)
     db.commit()
     assert refresh(client, tokens["refresh_token"]).status_code == 401
