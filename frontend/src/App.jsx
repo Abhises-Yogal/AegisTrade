@@ -1,15 +1,20 @@
-import { ShieldCheck } from 'lucide-react'
+import { Route, Routes } from 'react-router-dom'
+
+import AppLayout from './components/layout/AppLayout.jsx'
+import DashboardPage from './pages/DashboardPage.jsx'
+import LoginPage from './pages/LoginPage.jsx'
+import NotFoundPage from './pages/NotFoundPage.jsx'
+import RegisterPage from './pages/RegisterPage.jsx'
 
 export default function App() {
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-gutter-md p-gutter-lg">
-      <span className="flex h-11 w-11 items-center justify-center rounded bg-dark-primary text-dark-on-primary">
-        <ShieldCheck size={24} aria-hidden="true" />
-      </span>
-      <h1 className="font-headline text-headline-lg text-dark-on-surface">AegisTrade</h1>
-      <p className="text-body-md text-dark-on-surface-variant">
-        Secure paper trading. Interface under construction.
-      </p>
-    </main>
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/register" element={<RegisterPage />} />
+      <Route element={<AppLayout />}>
+        <Route index element={<DashboardPage />} />
+      </Route>
+      <Route path="*" element={<NotFoundPage />} />
+    </Routes>
   )
 }
