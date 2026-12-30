@@ -1,0 +1,19 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-dark-surface font-body text-body-md text-dark-on-surface antialiased;
+  }
+}
+
+@layer utilities {
+  /* Design-system rule: prices, quantities and timestamps use tabular monospace figures. */
+  .num {
+    @apply font-mono tabular-nums;
+  }
+}
