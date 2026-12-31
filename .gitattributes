@@ -1,0 +1,5 @@
+# Keep line endings identical on every machine (Windows included), so formatters and
+# pre-commit hooks never report phantom changes.
+* text=auto eol=lf
+*.png binary
+*.woff2 binary
